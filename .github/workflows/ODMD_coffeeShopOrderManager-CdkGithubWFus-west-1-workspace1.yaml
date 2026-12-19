@@ -90,6 +90,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ODMD_buildId: coffeeShopOrderManager
           ODMD_ctRoRoleArn: 'arn:aws:iam::590184031795:role/coffeeShopOrderManager/coffeeShopOrderManager-us-west-1590184130740-ctRoRole'
-          ODMD_reqRoleArn: 'arn:aws:iam::590184031795:role/coffeeShopOrderManager/coffeeShopOrderManager-us-west-1590184130740-reqRole'
 
 #
