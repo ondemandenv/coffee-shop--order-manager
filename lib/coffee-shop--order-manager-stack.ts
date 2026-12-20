@@ -9,7 +9,7 @@ import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import {StateMachineCompleteCancel} from "./state-machine-complete-cancel";
 import {StateMachineClaimMake} from "./state-machine-claimOrder";
 import {StateMachinePutOrder} from "./state-machine-putOrder";
-import {OdmdEnverCdk} from "@ondemandenv/contracts-lib-base";
+import {OdmdEnverCdk} from "@ondemandenv.dev/contracts-lib-base";
 import {CoffeeShopOrderProcessorEnver, OndemandContractsSandbox} from "@ondemandenv/odmd-contracts-sandbox";
 
 
