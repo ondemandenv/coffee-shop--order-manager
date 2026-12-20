@@ -1,56 +1,61 @@
 # PLAN — coffeeShopOrderManager @ b..master (Custom::CdkGithubWF)
 
 ## Goal
-This enver's code should deploy stack `coffeeShopOrderManager--master` into account
-`590184130740` / `us-west-1`, consuming the `coffee-shop-foundation` `b..master`
-producers (`eventBus`, `eventSrc`, `configTableName`) declared by the typed contract
-(currently `@ondemandenv/odmd-contracts-sandbox@0.1.16`, `contracts-lib-base@0.1.19`).
+Deploy stack `coffeeShopOrderManager--master` into account `590184130740` / `us-west-1`,
+consuming the `coffee-shop-foundation` `b..master` producers (`eventBus`, `eventSrc`,
+`configTableName`) declared by the typed contract
+(`@ondemandenv/odmd-contracts-sandbox@0.1.16`, `contracts-lib-base@0.1.19`).
 
-## Status: GOAL MET — deploy succeeded, no code change needed
-- Session `1-manual`, run 2 of 20.
-- Job status before this step: success. Branch moved
-  `f7d4a94 -> f1db84a` ("chore(deps): contracts-sandbox 0.1.16 + base 0.1.19;
-  align aws-cdk-lib 2.273"). That commit renames imports to
-  `@ondemandenv.dev/contracts-lib-base` and bumps cdk/contracts deps.
+## Current status: BLOCKED on upstream producer `coffee-shop-foundation@b..master`
+- Session `1-manual`, run 3 of 20.
+- Job status before this step: failure at `cdk deploy coffeeShopOrderManager--master`
+  (exit 1, `2026-12-20T02:43:46Z`) with tail `Cannot delete ChangeSet in status CREATE_IN_PROGRESS`.
 
-### Deployed state (verified with AWS, read-only)
-`aws cloudformation describe-stacks --region us-west-1 --stack-name coffeeShopOrderManager--master`:
-- `StackStatus`: **UPDATE_COMPLETE**, LastUpdatedTime `2026-12-20T02:01:12Z`
-  (stack events show final `UPDATE_COMPLETE` at `2026-12-20T02:05:20Z`).
-- `buildSrcRev` = `f1db84accfe85221bee29862595eb9f1d9eb34dd` (current HEAD).
-- `buildSrcRef` = `b..master`.
-- `odmdDepRev` = `{@ondemandenv/odmd-contracts-sandbox:0.1.16}` (matches installed
-  0.1.16 / base 0.1.19).
-- Stack events: `onWorkflowStartedrule7B16BADD` **CREATE_COMPLETE** at
-  `2026-12-20T02:05:15Z` — the EventBridge rule on the foundation bus that previously
-  failed with `Event bus ... does not exist` now succeeds. The producer bus exists
-  again; the earlier blocker (run 1's failing deploy, foundation bus absent in
-  `590184130740`/`us-west-1`) is resolved.
-- Stack outputs include `odmdShareInVersionMapOut` referencing
-  `coffee-shop-foundation/b..master` and `ContractsShareInNow`
-  `f1db84a...-1797732044144`, so the share-in of foundation values completed.
+### Root cause (verified with AWS, read-only)
+The `Cannot delete ChangeSet in status CREATE_IN_PROGRESS` message is a **secondary** CDK
+cleanup error after the CloudFormation deploy failed and rolled back. The actual failure is
+in the stack events (`aws cloudformation describe-stack-events --region us-west-1
+--stack-name coffeeShopOrderManager--master`):
 
-### Contract vs code
-- Installed contract `CoffeeShopOrderManagerEnver` (0.1.16) declares consumers
-  `eventBus`, `eventSrc`, `configTableName`, `countTableName` all ->
-  `CoffeeShopFoundationEnver`; foundation declares `eventBusSrc` (with `.source`),
-  `configTableName`, `countTableName`.
-- `lib/coffee-shop--order-manager-stack.ts` consumes `eventBus`, `eventSrc`,
-  `configTableName` exactly per contract; deployed successfully.
-- Non-behavioural nit only: the stack casts `enver` to `CoffeeShopOrderProcessorEnver`
-  though it is the order-manager enver; both enver classes expose the same consumer
-  properties, so synthesis/deploy are unaffected. Not worth a speculative change.
+- `2026-12-20T02:43:51Z` stack `UPDATE_IN_PROGRESS` (User Initiated, buildSrcRev `27c8fc0`).
+- `04:43:55Z` share-in `Custom::InputFromCentralSSM` for
+  `coffee-shop-foundation/b..master/bus-src` completed — it pulled the new upstream value.
+- `02:44:01Z` `onWorkflowStartedrule7B16BADD` `AWS::Events::Rule` **UPDATE_FAILED**:
+  `Event bus coffeeshopfoundationmissingbus does not exist. (Service: EventBridge,
+  Status Code: 400) ... HandlerErrorCode: NotFound`.
+- `02:44:02Z` stack `UPDATE_ROLLBACK_IN_PROGRESS`; `02:44:25Z` `UPDATE_ROLLBACK_COMPLETE`.
+- Current stack status: `UPDATE_ROLLBACK_COMPLETE`, previous good rule restored. No change
+  sets remain (`list-change-sets` -> `[]`).
 
-### Workspace notes
-- `git status`: pre-existing mode-only change `.scripts/build.sh` and untracked
-  `.npmrc` (CI token) — not touched by this run.
-- Only `PLAN.md` modified by this run.
+The trigger itself reports the upstream share change:
+`/odmd-share/coffee-shop-foundation/b..master/bus-src` (and its child `.../bus-src/ev-src`)
+changed from `coffeeshopfoundationmastercoffeeshopeventbus9830A5F7` to
+`coffeeshopfoundationmissingbus`.
 
-## Conclusion
-The order-manager stack is deployed and healthy (`UPDATE_COMPLETE`) at current HEAD
-`f1db84a`, consuming the foundation `b..master` event bus successfully. No pending
-code or contract change in this repository. Session goal achieved.
+### Why this is upstream, not our code
+- Typed contract (`OndemandContractsSandbox` 0.1.16): `CoffeeShopOrderManagerEnver.eventBus`
+  is an `OdmdCrossRefConsumer` of `CoffeeShopFoundationEnver.eventBusSrc` (producer id
+  `bus-src`), and `eventSrc` of `eventBusSrc.source` (`bus-src/ev-src`).
+- `lib/coffee-shop--order-manager-stack.ts` consumes exactly those per contract:
+  `EventBus.fromEventBusName(this, 'eventBus', myEnver.eventBus.getSharedValue(this))`
+  and `source = myEnver.eventSrc.getSharedValue(this)`.
+- The deployed stack at previous HEAD `f1db84a` was `UPDATE_COMPLETE` with the same code
+  (see run 2). The only change is the foundation's published `bus-src` share value, which is
+  now a placeholder/absent bus name, so CloudFormation cannot attach the EventBridge rule.
+- The producer enver owns the `bus-src` output; this repo cannot and must not work around it
+  (e.g. by hardcoding another bus name).
 
-## First thing the next run should check
-Nothing required. If woken by a new branch move, diff it against `f1db84a` and
-verify the deploy still reaches `UPDATE_COMPLETE` in `590184130740`/`us-west-1`.
+### Action taken
+- No code change. Day-to-day state of this repo satisfies the contract; the blocker is the
+  upstream producer's share output.
+- Sending an `ODMD-REQUEST` to `coffee-shop-foundation@b..master` to publish a real,
+  existing EventBridge bus name in `bus-src` (and `bus-src/ev-src` source) or restore the
+  foundation stack/bus deployment.
+
+## Next run (first thing to check)
+1. Read the new `/odmd-share/coffee-shop-foundation/b..master/bus-src` value from the trigger
+   (or resulting stack events). If it is no longer `coffeeshopfoundationmissingbus`, verify
+   `coffeeShopOrderManager--master` deploy reaches `UPDATE_COMPLETE` in
+   `590184130740/us-west-1`.
+2. If still `coffeeshopfoundationmissingbus`, confirm the producer's requested fix is
+   recorded in the handoff; do not resend a duplicate request.
